@@ -79,3 +79,11 @@
 - State "FINISHED"   from "TODO"       [2026-11-20 Fri 16:05]
 * FINISHED 售货机去掉lfs ，用storage模块，功能适合读写参数，flash，ram占用小，lfs适合文件
 - State "FINISHED"   from "TODO"       [2026-11-20 Fri 16:03]
+* FINISHED brew_device代码   可以把找dev  放到一个函数里，接收处理  不要最多4个连续处理，改为每次一个，处理完就下一个串口  知道某个串口queue空  则清零该串口事件
+- State "FINISHED"   from "TODO"       [2026-12-02 Wed 09:57]
+* FINISHED 售货机带升降和不带升降都加电子标签协议，因为没有相互影响
+- State "FINISHED"   from "TODO"       [2026-12-02 Wed 09:57]
+* FINISHED 升级app的命令码统一用0xff
+- State "FINISHED"   from "TODO"       [2026-12-02 Wed 09:58]
+* FINISHED 整数加后缀U
+- State "FINISHED"   from "TODO"       [2026-12-02 Wed 09:58]
