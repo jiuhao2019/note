@@ -87,3 +87,9 @@
 - State "FINISHED"   from "TODO"       [2026-12-02 Wed 09:58]
 * FINISHED 整数加后缀U
 - State "FINISHED"   from "TODO"       [2026-12-02 Wed 09:58]
+* FINISHED 制作配方函数整理
+- State "FINISHED"   from "TODO"       [2026-12-09 Wed 14:55]
+* FINISHED 搜索结果 可以选择排除 或 包含
+- State "FINISHED"   from "TODO"       [2026-12-09 Wed 16:18]
+* FINISHED 硬币前VMC丛机板，板子的24V三芯抽一芯改用2芯，在另加一个2芯片,给硬币器供电24V
+- State "FINISHED"   from "TODO"       [2026-12-09 Wed 16:18]
