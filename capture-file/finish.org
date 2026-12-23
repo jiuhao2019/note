@@ -94,3 +94,5 @@
 * FINISHED 硬币前VMC丛机板，板子的24V三芯抽一芯改用2芯，在另加一个2芯片,给硬币器供电24V
 - State "FINISHED"   from "TODO"       [2026-12-09 Wed 16:18]
 * TODO 家用咖啡机制作结束后排渣前的再挤一次饼的压力，改为尽量大
+* FINISHED 出热水 按开始  接着按 关闭  可能 增压泵 没停  检查修改
+- State "FINISHED"   from "TODO"       [2026-12-23 Wed 11:18]

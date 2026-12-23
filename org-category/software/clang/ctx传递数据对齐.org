@@ -1,0 +1,169 @@
+#+begin_src 
+typedef union {
+    max_align_t align;
+    uint8_t data[SEQUENCE_CTX_MAX_SIZE];
+
+} sequence_ctx_t;
+#+end_src
+* 帮举例解释 max_align_t
+#+begin_src C
+max_align_t 是 C 标准库定义的一个类型，表示当前平台上具有最大基本对齐要求的类型。
+它主要用于确保内存地址满足各种基本数据类型的对齐要求。
+你这里使用它，是为了让 sequence_ctx_t 内部的 data 数组具备足够的内存对齐能力。
+#+end_src
+
+* 1. 为什么需要内存对齐？
+不同的数据类型对内存地址有不同的对齐要求。
+
+例如，在 STM32 Cortex-M 平台上，通常可以看到：
+
+类型
+
+典型对齐要求
+
+uint8_t
+
+1 字节
+
+uint16_t
+
+2 字节
+
+uint32_t
+
+4 字节
+
+float
+
+4 字节
+
+double
+
+8 字节（取决于 ABI）
+
+假设你有一个上下文结构体：
+
+typedef struct {
+    uint32_t count;
+    float temperature;
+    uint8_t enable;
+} my_ctx_t;
+
+如果你使用一个普通的字节数组保存它：
+
+uint8_t buffer[32];
+
+那么 buffer 本身不保证满足 my_ctx_t 所需的对齐要求。
+
+如果直接这样转换：
+
+my_ctx_t *ctx = (my_ctx_t *)buffer;
+
+就可能存在未对齐访问问题。
+
+* 2. max_align_t 如何解决？
+你定义的代码：
+
+typedef union {
+    max_align_t align;
+    uint8_t data[SEQUENCE_CTX_MAX_SIZE];
+
+} sequence_ctx_t;
+
+关键在于 union 的内存对齐规则：
+
+联合体的对齐要求至少等于其成员中对齐要求最高的成员。
+
+因此：
+
+max_align_t align;
+
+让整个联合体具有 max_align_t 的对齐要求。
+
+而：
+
+uint8_t data[SEQUENCE_CTX_MAX_SIZE];
+
+提供实际存储空间。
+
+例如：
+
+sequence_ctx_t ctx;
+
+假设当前平台 max_align_t 的对齐要求是 8 字节，那么：
+
+&ctx
+
+保证按 8 字节对齐。
+
+ctx.data 作为联合体成员，也从联合体起始地址开始，因此同样满足 8 字节对齐。
+
+* 3. 实际使用示例
+例如你的 SQ / Sequence 模块需要给回调传递不同类型的上下文：
+
+typedef struct {
+    uint32_t count;
+    float temperature;
+} sequence_param_t;
+
+定义上下文：
+
+sequence_ctx_t ctx;
+
+写入数据：
+
+sequence_param_t param = {
+    .count = 100,
+    .temperature = 85.5f,
+};
+
+memcpy(ctx.data, &param, sizeof(param));
+
+回调中读取：
+
+void sequence_callback(void *arg)
+{
+    sequence_ctx_t *ctx = arg;
+
+    sequence_param_t *param =
+        (sequence_param_t *)ctx->data;
+
+    printf("count=%lu\r\n", param->count);
+    printf("temperature=%.1f\r\n", param->temperature);
+}
+
+这里 ctx.data 的地址满足 sequence_param_t 的基本对齐要求。
+
+* 4. 为什么不直接使用 uint8_t 数组？
+对比：
+
+typedef struct {
+    uint8_t data[64];
+} ctx_t;
+
+与：
+
+typedef union {
+    max_align_t align;
+    uint8_t data[64];
+} ctx_t;
+
+第二种写法明确保证了足够的对齐能力。
+
+这对于通用上下文存储尤其有用，因为你无法提前确定回调最终会把 data 转换成什么类型。
+
+* 5. 一个值得注意的地方
+max_align_t 保证的是 C 标准规定的基本类型最大对齐要求，并不保证所有扩展类型或特殊硬件类型的对齐要求。
+
+另外，你的上下文大小也应该满足：
+
+sizeof(sequence_param_t) <= SEQUENCE_CTX_MAX_SIZE
+
+可以通过编译期检查：
+
+_Static_assert(
+    sizeof(sequence_param_t) <= SEQUENCE_CTX_MAX_SIZE,
+    "sequence context too large"
+);
+
+我的建议： 你现在这种 union + max_align_t + uint8_t[] 的设计很适合 SQ 模块的通用 ctx 存储。既能保持固定大小，又能满足常见结构体的对齐要求。
