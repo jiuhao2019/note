@@ -1,0 +1,464 @@
+* DWT用法举例说明
+DWT（Data Watchpoint and Trace）是 ARM Cortex-M 内核提供的调试与性能监测单元。其中最常用的是 CYCCNT（Cycle Counter，CPU 时钟周期计数器）。
+
+对于 STM32 开发，DWT 最实用的用途是：
+
+测量函数执行时间。
+
+测量代码片段的 CPU 周期消耗。
+
+测量中断执行时间。
+
+实现微秒级延时。
+
+分析不同算法的执行效率。
+
+它最大的优势是：硬件自动计数，不需要定时器中断，也不占用 CPU 执行时间。
+
+1. 初始化 DWT
+#include "stm32xxxx.h"
+
+void dwt_init(void) {
+    /* 使能 Cortex-M Debug 和 Trace */
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+
+    /* 清零计数器 */
+    DWT->CYCCNT = 0;
+
+    /* 使能周期计数 */
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+初始化后，DWT->CYCCNT 会随着 CPU 时钟不断递增。
+
+例如：
+
+CPU = 72 MHz
+
+每秒增加 72,000,000
+
+每微秒增加 72 个计数
+
+每毫秒增加 72,000 个计数
+
+注意：DWT 是否可用取决于具体 Cortex-M 内核及芯片实现，不是所有 STM32 都支持 CYCCNT。
+
+2. 测量函数执行时间
+这是 DWT 最典型的用途。
+
+例如测量一个 ADC 数据处理函数：
+
+void adc_process(void) {
+    uint32_t start;
+    uint32_t cycles;
+
+    start = DWT->CYCCNT;
+
+    /* 被测函数 */
+    adc_filter_process();
+
+    cycles = DWT->CYCCNT - start;
+
+    float time_us = (float)cycles / (SystemCoreClock / 1000000U);
+
+    printf("cycles=%lu, time=%.2f us\n",
+           cycles, time_us);
+}
+
+假设测量结果：
+
+测量示例 · CPU 72 MHz
+
+7,200
+CPU cycles
+
+100 µs
+执行时间
+
+7200
+/
+72
+=
+100
+ 
+μ
+s
+7200/72=100 μs
+这里使用无符号减法：
+
+cycles = end - start;
+
+即使 CYCCNT 从 0xFFFFFFFF 溢出回到 0，只要测量间隔小于一个完整计数周期，计算仍然正确。
+
+3. 封装成通用计时接口
+建议单独做一个 drv_dwt.h，使用起来更方便。
+
+#ifndef __DRV_DWT_H
+#define __DRV_DWT_H
+
+#include "stm32xxxx.h"
+
+void dwt_init(void);
+
+static inline uint32_t dwt_get_cycles(void) {
+    return DWT->CYCCNT;
+}
+
+static inline uint32_t dwt_elapsed_cycles(uint32_t start) {
+    return DWT->CYCCNT - start;
+}
+
+static inline uint32_t dwt_elapsed_us(uint32_t start) {
+    return (uint32_t)(((uint64_t)dwt_elapsed_cycles(start) * 1000000ULL)
+                      / SystemCoreClock);
+}
+
+#endif
+
+使用：
+
+uint32_t start = dwt_get_cycles();
+
+motor_process();
+
+uint32_t elapsed = dwt_elapsed_us(start);
+
+LOG_PRINT("motor_process: %lu us\n", elapsed);
+
+这样整个项目都可以直接使用。
+
+4. 测量中断执行时间
+例如，你想测量 ADC DMA 完成中断的执行时间：
+
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {
+    uint32_t start = dwt_get_cycles();
+
+    if(hadc == &hadc1) {
+        adc_process();
+    }
+
+    uint32_t cycles = dwt_get_cycles() - start;
+
+    adc_isr_cycles = cycles;
+}
+
+在普通任务中打印：
+
+LOG_PRINT("ADC ISR: %lu cycles, %lu us\n",
+          adc_isr_cycles,
+          (uint32_t)((uint64_t)adc_isr_cycles * 1000000 /
+                     SystemCoreClock));
+
+注意：这里测量的是回调内部代码执行时间，不包含中断进入和退出的全部开销。
+
+另外，ISR 内不要直接 printf，避免引入额外执行时间。
+
+5. 实现微秒级延时
+DWT 也可以实现非常方便的微秒延时。
+
+void dwt_delay_us(uint32_t us) {
+    uint32_t start = DWT->CYCCNT;
+
+    uint32_t cycles = (uint32_t)(
+        (uint64_t)us * SystemCoreClock / 1000000ULL
+    );
+
+    while((uint32_t)(DWT->CYCCNT - start) < cycles);
+}
+
+使用：
+
+dwt_delay_us(10);
+dwt_delay_us(100);
+dwt_delay_us(1000);
+
+这是忙等待，会一直占用 CPU，不适合 ThreadX 任务中的长时间延时。
+
+6. 统计一段代码的最大执行时间
+这个用途对于你的 FSM、ADC 和电机控制尤其有用。
+
+例如，统计 fsm_process() 在运行过程中的最大耗时：
+
+static uint32_t fsm_max_cycles = 0;
+
+void fsm_task_process(void) {
+    uint32_t start = DWT->CYCCNT;
+
+    fsm_process();
+
+    uint32_t elapsed = DWT->CYCCNT - start;
+
+    if(elapsed > fsm_max_cycles) {
+        fsm_max_cycles = elapsed;
+    }
+}
+
+可以在 CLI 中查看：
+
+LOG_PRINT("FSM max: %lu cycles, %lu us\n",
+          fsm_max_cycles,
+          (uint32_t)((uint64_t)fsm_max_cycles * 1000000 /
+                     SystemCoreClock));
+
+这样可以发现 FSM 是否存在某次执行时间异常增长。
+
+7. DWT 还有哪些计数器？
+除了 CYCCNT，部分 Cortex-M 内核还实现了其他性能计数器：
+
+寄存器
+
+功能
+
+CYCCNT
+
+CPU 时钟周期数
+
+CPICNT
+
+指令额外周期统计
+
+EXCCNT
+
+异常处理开销统计
+
+SLEEPCNT
+
+睡眠周期统计
+
+LSUCNT
+
+Load/Store 操作额外周期统计
+
+FOLDCNT
+
+折叠指令统计
+
+具体支持情况取决于内核实现。参考 ARM 的 Cortex-M4 Technical Reference Manual。
+
+8. 实际使用时的注意事项
+CYCCNT 是 32 位计数器，会自动溢出回零。
+
+72 MHz 下，约 59.65 秒溢出一次。
+
+测量时间较短时，直接使用无符号减法即可。
+
+中断可以影响被测代码的耗时，因此测量结果是经过期间所有 CPU 活动的周期数，不一定等于函数自身的纯执行周期。
+
+CPU 进入停止或调试暂停等状态时，计数行为需要结合具体内核实现确认。
+
+并非所有 Cortex-M 都实现 CYCCNT，部分芯片需要检查 DWT_CTRL.NOCYCCNT。
+
+我的建议：
+
+你的 STM32 + ThreadX 工程可以把 DWT 作为一个基础底层模块。
+
+重点用于：
+
+fsm_process()：统计每次 FSM 调度耗时。
+
+motor_process()：统计电机控制耗时。
+
+HAL_ADC_ConvCpltCallback()：统计 ADC 中断耗时。
+
+adc_filter_process()：比较不同滤波算法的性能。
+
+printf_ext()：分析日志输出对 CPU 的影响。
+
+尤其是你现在采用单任务调度多个 FSM 的架构，DWT 很适合用来检查每个 FSM 的最大执行时间，避免某个 FSM 的回调执行过长，影响其他 FSM 的调度。
+
+* 结合gdb用法呢
+DWT 和 GDB 结合使用，价值更大：不需要修改代码增加 printf，就能在断点处查看 CPU 周期数、计算函数执行时间，甚至比较两段代码的性能。
+
+对于 STM32 + J-Link + GDB，推荐掌握下面几种方法。
+
+1. GDB 直接读取 DWT 寄存器
+以 STM32F103（Cortex-M3，72 MHz）为例。
+
+先在代码中初始化 DWT：
+
+void dwt_init(void) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL |= DWT_CTRL_CYCCNTENA_Msk;
+}
+
+进入 GDB 后：
+
+p/x DWT->CYCCNT
+也可以直接读取寄存器地址。
+
+Cortex-M3 的 DWT CYCCNT 地址：
+
+x/wx 0xE0001004
+查看 DEMCR：
+
+x/wx 0xE000EDFC
+查看 DWT CTRL：
+
+x/wx 0xE0001000
+其中：
+
+地址
+
+寄存器
+
+0xE0001000
+
+DWT_CTRL
+
+0xE0001004
+
+DWT_CYCCNT
+
+0xE000EDFC
+
+CoreDebug_DEMCR
+
+如果 DWT 已经初始化，反复读取 CYCCNT，就能观察计数器是否正常递增。
+
+2. 用 GDB 测量函数执行时间
+假设有一个函数：
+
+void motor_process(void) {
+    /* 电机控制逻辑 */
+    ...
+}
+
+GDB 操作：
+
+break motor_process
+continue
+程序停在函数入口后，记录开始周期：
+
+set $start = *(volatile unsigned int *)0xE0001004
+然后让函数执行到返回：
+
+finish
+函数返回后，记录结束周期：
+
+set $end = *(volatile unsigned int *)0xE0001004
+计算执行周期：
+
+p/d (unsigned int)($end - $start)
+计算微秒（72 MHz）：
+
+p/d (unsigned int)($end - $start) / 72.0
+这样就能在 GDB 中直接得到函数执行时间，不需要在函数里面增加任何日志代码。
+
+注意：这种方法是否准确，取决于目标内核在 Debug Halt 期间是否继续运行 DWT 计数器。建议先在断点暂停期间读取两次 CYCCNT，验证计数器是否仍在变化。如果暂停期间仍然计数，finish 测量就会包含调试暂停时间，不能作为准确的函数耗时。
+
+3. 用 GDB 监测 FSM 执行周期
+例如你的架构：
+
+void fsm_task_process(void) {
+    fsm_process();
+}
+
+可以直接：
+
+break fsm_process
+continue
+记录起点：
+
+set $start = *(volatile unsigned int *)0xE0001004
+然后：
+
+finish
+读取结束值：
+
+set $end = *(volatile unsigned int *)0xE0001004
+p/d (unsigned int)($end - $start)
+如果要分析多个 FSM，可以分别设置断点：
+
+break steam_fsm_process
+break motor_fsm_process
+break boiler_fsm_process
+这样可以分别定位各个 FSM 的执行入口。
+
+不过，频繁使用断点会改变实时调度行为，不适合直接用来评估 ThreadX 的正常运行性能。
+
+4. GDB 直接观察 CYCCNT 实时变化
+如果想观察计数器是否正常运行，可以使用：
+
+display/x *(unsigned int *)0xE0001004
+之后每次 GDB 停下来时，都会自动显示 CYCCNT。
+
+取消：
+
+undisplay
+也可以手动读取：
+
+x/wx 0xE0001004
+5. 用 GDB 自动计算时间
+可以把下面的命令保存成 GDB 脚本：
+
+
+define dwt_start
+    set $dwt_start = *(volatile unsigned int *)0xE0001004
+end
+
+define dwt_stop
+    set $dwt_end = *(volatile unsigned int *)0xE0001004
+    set $dwt_cycles = (unsigned int)($dwt_end - $dwt_start)
+    printf "DWT: %u cycles\n", $dwt_cycles
+    printf "DWT: %.3f us\n", (double)$dwt_cycles * 1000000.0 / 72000000.0
+end
+使用：
+
+dwt_start
+continue
+在目标位置断下来后：
+
+dwt_stop
+这里假设 CPU 固定运行在 72 MHz。如果系统运行过程中改变了主频，需要同步调整换算频率。
+
+保存为 dwt.gdb，进入 GDB 后：
+
+source dwt.gdb
+6. 更推荐的实际调试方式
+结合你的 STM32 工程，我建议把 DWT 分成两种用途：
+
+使用场景
+
+推荐方法
+
+单次函数耗时分析
+
+GDB 断点 + CYCCNT
+
+算法性能比较
+
+代码记录起止周期，GDB 查看变量
+
+FSM 最大耗时统计
+
+代码累计最大周期，GDB 随时查看
+
+ADC 中断耗时
+
+ISR 内记录周期，任务外查看
+
+微秒延时
+
+DWT 忙等待
+
+还有一个很重要的区别：
+
+GDB 断点适合定位和单次分析，代码内 DWT 统计更适合实时性能分析。
+
+你现在的 Release 编译使用 -g0，没有调试符号。想通过函数名设置断点，需要使用带调试信息的 Debug 构建，或者单独为需要分析的代码保留符号。
+
+另外，GDB 读取 DWT 寄存器本身不需要调试符号，可以直接使用寄存器地址。
+
+对于你目前的单任务 FSM 架构，我更推荐下一步实现一个轻量级 dwt_profiler，记录每个 FSM 的：
+
+最近一次执行周期。
+
+最大执行周期。
+
+平均执行周期。
+
+最大执行时间对应的微秒数。
+
+这样不需要频繁打断 ThreadX，就能长期观察各个 FSM 的执行性能。
+
